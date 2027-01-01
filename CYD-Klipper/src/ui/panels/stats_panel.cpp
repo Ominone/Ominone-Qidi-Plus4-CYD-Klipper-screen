@@ -13,7 +13,7 @@ static void update_data(lv_event_t * e) {
     lv_msg_send(DATA_PRINTER_DATA, get_current_printer());
 }
 
-void create_state_button(lv_obj_t * root, lv_event_cb_t label, lv_event_cb_t button){
+lv_obj_t * create_state_button(lv_obj_t * root, lv_event_cb_t label, lv_event_cb_t button){
     lv_obj_t * btn = lv_btn_create(root);
     lv_obj_set_size(btn, CYD_SCREEN_PANEL_WIDTH_PX / 2 - CYD_SCREEN_GAP_PX * 3, CYD_SCREEN_MIN_BUTTON_HEIGHT_PX);
     lv_obj_add_event_cb(btn, button, LV_EVENT_CLICKED, NULL);
@@ -23,6 +23,7 @@ void create_state_button(lv_obj_t * root, lv_event_cb_t label, lv_event_cb_t but
     lv_obj_add_event_cb(label_obj, label, LV_EVENT_MSG_RECEIVED, NULL);
     lv_msg_subscribe_obj(DATA_PRINTER_DATA, label_obj, NULL);
     lv_obj_align(label_obj, LV_ALIGN_CENTER, 0, 0);
+    return btn;
 }
 
 static void label_pos(lv_event_t * e){
@@ -111,8 +112,31 @@ void stats_panel_init(lv_obj_t* panel) {
     }
 
     BasePrinter* printer = get_current_printer();
+    lv_obj_t * compact_row = NULL;
+
     for (int i = 0; i < printer->custom_menus_count; i++)
     {
-        create_state_button(right_panel, (lv_event_cb_t)printer->custom_menus[i].set_label, (lv_event_cb_t)printer->custom_menus[i].open_panel);
+        PrinterUiPanel* menu = &printer->custom_menus[i];
+
+        if (!menu->compact)
+        {
+            create_state_button(right_panel, (lv_event_cb_t)menu->set_label, (lv_event_cb_t)menu->open_panel);
+            continue;
+        }
+
+        if (compact_row == NULL)
+        {
+            compact_row = lv_create_empty_panel(right_panel);
+            lv_obj_set_size(compact_row, CYD_SCREEN_PANEL_WIDTH_PX / 2 - CYD_SCREEN_GAP_PX * 3, CYD_SCREEN_MIN_BUTTON_HEIGHT_PX);
+            lv_layout_flex_row(compact_row, LV_FLEX_ALIGN_START, CYD_SCREEN_GAP_PX / 2, 0);
+            lv_obj_clear_flag(compact_row, LV_OBJ_FLAG_SCROLLABLE);
+        }
+
+        lv_obj_t * btn = create_state_button(compact_row, (lv_event_cb_t)menu->set_label, (lv_event_cb_t)menu->open_panel);
+        lv_obj_set_flex_grow(btn, 1);
+        lv_obj_set_style_pad_all(btn, 0, 0);
+        lv_obj_t * label = lv_obj_get_child(btn, 0);
+        lv_obj_set_style_text_font(label, &CYD_SCREEN_FONT_SMALL, 0);
+        lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
     }
 }

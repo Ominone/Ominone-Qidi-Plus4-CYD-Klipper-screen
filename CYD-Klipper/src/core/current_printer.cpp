@@ -1,19 +1,34 @@
 #include "current_printer.h"
 #include "semaphore.h"
+#include "../ui/alerts.h"
+
+// Waiting for a running request could take a second or more, so only do that for printers that send commands directly
+static void begin_command()
+{
+    if (!get_current_printer()->queues_commands) freeze_request_thread();
+}
+
+static void end_command()
+{
+    if (!get_current_printer()->queues_commands) unfreeze_request_thread();
+}
 
 bool current_printer_move_printer(const char* axis, float amount, bool relative) 
 {
-    freeze_request_thread();
+    begin_command();
     bool result = get_current_printer()->move_printer(axis, amount, relative);
-    unfreeze_request_thread();
+    end_command();
     return result;
 }
 
 bool current_printer_execute_feature(PrinterFeatures feature) 
 {
-    freeze_request_thread();
+    begin_command();
+#ifdef CYD_DECK_UI
+    alerts_note_command(feature);
+#endif
     bool result = get_current_printer()->execute_feature(feature);
-    unfreeze_request_thread();
+    end_command();
     return result;
 }
 
@@ -35,9 +50,9 @@ int current_printer_get_macros_count()
 
 bool current_printer_execute_macro(const char* macro) 
 {
-    freeze_request_thread();
+    begin_command();
     bool result = get_current_printer()->execute_macro(macro);
-    unfreeze_request_thread();
+    end_command();
     return result;
 }
 
@@ -75,9 +90,9 @@ Files current_printer_get_files()
 
 bool current_printer_start_file(const char* filename) 
 {
-    freeze_request_thread();
+    begin_command();
     bool result = get_current_printer()->start_file(filename);
-    unfreeze_request_thread();
+    end_command();
     return result;
 }
 
@@ -91,9 +106,9 @@ Thumbnail current_printer_get_32_32_png_image_thumbnail(const char* gcode_filena
 
 bool current_printer_set_target_temperature(PrinterTemperatureDevice device, unsigned int temperature) 
 {
-    freeze_request_thread();
+    begin_command();
     bool result = get_current_printer()->set_target_temperature(device, temperature);
-    unfreeze_request_thread();
+    end_command();
     return result;
 }
 

@@ -8,6 +8,7 @@
 enum temp_target{
     TARGET_HOTEND,
     TARGET_BED,
+    TARGET_CHAMBER,
     TARGET_HOTEND_CONFIG_1,
     TARGET_HOTEND_CONFIG_2,
     TARGET_HOTEND_CONFIG_3,
@@ -15,6 +16,10 @@ enum temp_target{
     TARGET_BED_CONFIG_2,
     TARGET_BED_CONFIG_3,
 };
+
+// Limits used by QIDI for the chamber heater
+#define CHAMBER_MIN_TEMP 45
+#define CHAMBER_MAX_TEMP 65
 
 static temp_target keyboard_target;
 
@@ -38,6 +43,19 @@ static void update_printer_data_bed_temp(lv_event_t * e){
         get_current_printer_data()->temperatures[PrinterTemperatureDeviceIndex::PrinterTemperatureDeviceIndexBed], 
         get_current_printer_data()->target_temperatures[PrinterTemperatureDeviceIndex::PrinterTemperatureDeviceIndexBed]);
     lv_label_set_text(label, bed_buff);
+}
+
+static void update_printer_data_chamber_temp(lv_event_t * e){
+    lv_obj_t * label = lv_event_get_target(e);
+    char chamber_buff[48];
+    snprintf(chamber_buff, sizeof(chamber_buff), "Chamber: %.0f C (Target: %.0f C)", 
+        get_current_printer_data()->temperatures[PrinterTemperatureDeviceIndex::PrinterTemperatureDeviceIndexChamber], 
+        get_current_printer_data()->target_temperatures[PrinterTemperatureDeviceIndex::PrinterTemperatureDeviceIndexChamber]);
+    lv_label_set_text(label, chamber_buff);
+}
+
+static bool has_chamber_heater(){
+    return get_current_printer()->supported_temperature_devices & PrinterTemperatureDevice::PrinterTemperatureDeviceChamber;
 }
 
 static short get_temp_preset(int target){
@@ -91,6 +109,12 @@ static void keyboard_callback(lv_event_t * e){
         case TARGET_BED:
             current_printer_set_target_temperature(PrinterTemperatureDevice::PrinterTemperatureDeviceBed, temp);
             break;
+        case TARGET_CHAMBER:
+            if (temp != 0 && (temp < CHAMBER_MIN_TEMP || temp > CHAMBER_MAX_TEMP)){
+                return;
+            }
+            current_printer_set_target_temperature(PrinterTemperatureDevice::PrinterTemperatureDeviceChamber, temp);
+            break;
         case TARGET_HOTEND_CONFIG_1:
             get_current_printer()->printer_config->hotend_presets[0] = temp;
             UpdateConfig();
@@ -126,6 +150,15 @@ static void show_keyboard_with_hotend(lv_event_t * e){
 static void show_keyboard_with_bed(lv_event_t * e){
     keyboard_target = TARGET_BED;
     lv_create_keyboard_text_entry(keyboard_callback, "Set Bed Temp");
+}
+
+static void show_keyboard_with_chamber(lv_event_t * e){
+    keyboard_target = TARGET_CHAMBER;
+    lv_create_keyboard_text_entry(keyboard_callback, "Chamber: 45-65, 0 = off");
+}
+
+static void chamber_off(lv_event_t * e){
+    current_printer_set_target_temperature(PrinterTemperatureDevice::PrinterTemperatureDeviceChamber, 0);
 }
 
 static void cooldown_temp(lv_event_t * e){
@@ -293,6 +326,33 @@ void create_temp_buttons(lv_obj_t * root, lv_obj_t * panel)
     }
 }
 
+static void create_chamber_button(lv_obj_t * row, const char * text, lv_event_cb_t callback)
+{
+    lv_obj_t * btn = lv_btn_create(row);
+    lv_obj_add_event_cb(btn, callback, LV_EVENT_CLICKED, NULL);
+    lv_obj_set_size(btn, CYD_SCREEN_MIN_BUTTON_WIDTH_PX * 2, CYD_SCREEN_MIN_BUTTON_HEIGHT_PX);
+
+    lv_obj_t * label = lv_label_create(btn);
+    lv_label_set_text(label, text);
+    lv_obj_center(label);
+}
+
+static void create_chamber_row(lv_obj_t * root)
+{
+    lv_obj_t * row = lv_create_empty_panel(root);
+    lv_obj_set_size(row, CYD_SCREEN_PANEL_WIDTH_PX - CYD_SCREEN_GAP_PX * 2, CYD_SCREEN_MIN_BUTTON_HEIGHT_PX);
+    lv_layout_flex_row(row);
+
+    lv_obj_t * label = lv_label_create(row);
+    lv_label_set_text(label, "???");
+    lv_obj_set_flex_grow(label, 1);
+    lv_obj_add_event_cb(label, update_printer_data_chamber_temp, LV_EVENT_MSG_RECEIVED, NULL);
+    lv_msg_subscribe_obj(DATA_PRINTER_DATA, label, NULL);
+
+    create_chamber_button(row, "Set", show_keyboard_with_chamber);
+    create_chamber_button(row, "Off", chamber_off);
+}
+
 void temp_panel_init(lv_obj_t * panel){
     const auto element_width = CYD_SCREEN_PANEL_WIDTH_PX - CYD_SCREEN_GAP_PX * 2;
     root_panel = panel;
@@ -319,6 +379,10 @@ void temp_panel_init(lv_obj_t * panel){
     
     create_temp_buttons(single_screen_panel, panel);
 
+    if (has_chamber_heater()){
+        create_chamber_row(single_screen_panel);
+    }
+
     #ifdef CYD_SCREEN_NO_TEMP_SCROLL
         create_charts(single_screen_panel);
     #else
@@ -330,9 +394,14 @@ void temp_panel_init(lv_obj_t * panel){
     lv_obj_set_size(one_above_bottom_panel, element_width, CYD_SCREEN_MIN_BUTTON_HEIGHT_PX);
     lv_layout_flex_row(one_above_bottom_panel, LV_FLEX_ALIGN_SPACE_EVENLY);
 
-    lv_obj_t * bottom_panel = lv_create_empty_panel(single_screen_panel);
-    lv_obj_set_size(bottom_panel, element_width, CYD_SCREEN_MIN_BUTTON_HEIGHT_PX);
-    lv_layout_flex_row(bottom_panel, LV_FLEX_ALIGN_SPACE_EVENLY);
+    // The chamber row takes up space, so all buttons share one row if it's present
+    lv_obj_t * bottom_panel = one_above_bottom_panel;
+
+    if (!has_chamber_heater()){
+        bottom_panel = lv_create_empty_panel(single_screen_panel);
+        lv_obj_set_size(bottom_panel, element_width, CYD_SCREEN_MIN_BUTTON_HEIGHT_PX);
+        lv_layout_flex_row(bottom_panel, LV_FLEX_ALIGN_SPACE_EVENLY);
+    }
 
     lv_obj_t * btn = lv_btn_create(bottom_panel);
     lv_obj_set_flex_grow(btn, 1);

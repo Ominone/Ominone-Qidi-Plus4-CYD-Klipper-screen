@@ -9,13 +9,18 @@ int KlipperPrinter::parse_slicer_time_estimate(JsonDocument &in)
     return time_estimate_s;
 }
 
+static void copy_text(char* to, size_t size, const char* from)
+{
+    strlcpy(to, from != NULL ? from : "", size);
+}
+
 void KlipperPrinter::parse_state(JsonDocument &in)
 {
     JsonObject status = in["result"]["status"];
 
     if (status.containsKey("webhooks"))
     {
-        const char *state = status["webhooks"]["state"];
+        const char *state = status["webhooks"]["state"] | "";
         const char *message = status["webhooks"]["state_message"];
 
         if (strcmp(state, "ready") == 0 && printer_data.state == PrinterStateError)
@@ -54,7 +59,7 @@ void KlipperPrinter::parse_state(JsonDocument &in)
 
         if (status.containsKey("toolhead"))
         {
-            const char *homed_axis = status["toolhead"]["homed_axes"];
+            const char *homed_axis = status["toolhead"]["homed_axes"] | "";
             printer_data.homed_axis = strcmp(homed_axis, "xyz") == 0;
         }
 
@@ -88,6 +93,30 @@ void KlipperPrinter::parse_state(JsonDocument &in)
             printer_data.fan_speed = status["fan"]["speed"];
         }
 
+        // QIDI printers use a generic fan for part cooling, and have a heated chamber.
+        // Klipper returns an empty object for anything that isn't configured.
+        if (!status["fan_generic cooling_fan"]["speed"].isNull())
+        {
+            printer_data.fan_speed = status["fan_generic cooling_fan"]["speed"];
+        }
+
+        bool had_aux_fan = aux_fan_speed >= 0;
+        bool had_chamber_fan = chamber_fan_speed >= 0;
+        aux_fan_speed = status["fan_generic auxiliary_cooling_fan"]["speed"] | -1.0f;
+        chamber_fan_speed = status["fan_generic chamber_circulation_fan"]["speed"] | -1.0f;
+
+        if (had_aux_fan != (aux_fan_speed >= 0) || had_chamber_fan != (chamber_fan_speed >= 0))
+        {
+            init_ui_panels();
+        }
+
+        if (!status["heater_generic chamber"]["temperature"].isNull())
+        {
+            printer_data.temperatures[PrinterTemperatureDeviceIndexChamber] = status["heater_generic chamber"]["temperature"];
+            printer_data.target_temperatures[PrinterTemperatureDeviceIndexChamber] = status["heater_generic chamber"]["target"];
+            supported_temperature_devices = supported_temperature_devices | PrinterTemperatureDeviceChamber;
+        }
+
         if (status.containsKey("virtual_sdcard"))
         {
             printer_data.print_progress = status["virtual_sdcard"]["progress"];
@@ -118,14 +147,19 @@ void KlipperPrinter::parse_state(JsonDocument &in)
             else if (strcmp(state, "printing") == 0)
             {
                 printer_data.state = PrinterStatePrinting;
+                printer_data.print_done = printer_data.print_failed = false;
             }
             else if (strcmp(state, "paused") == 0)
             {
                 printer_data.state = PrinterStatePaused;
             }
-            else if (strcmp(state, "complete") == 0 || strcmp(state, "cancelled") == 0 || strcmp(state, "standby") == 0)
+            else if (strcmp(state, "complete") == 0 || strcmp(state, "cancelled") == 0 || strcmp(state, "standby") == 0 || strcmp(state, "error") == 0)
             {
+                // After an error the printer is idle too, but it hasn't run the end of the print: the heaters may be on
                 printer_data.state = PrinterStateIdle;
+                printer_data.print_done = strcmp(state, "complete") == 0;
+                printer_data.print_failed = strcmp(state, "error") == 0;
+                copy_text(printer_data.print_error, sizeof(printer_data.print_error), status["print_stats"]["message"]);
             }
         }
 
@@ -189,7 +223,7 @@ void KlipperPrinter::parse_state_min(JsonDocument &in, PrinterDataMinimal* data)
 
     if (status.containsKey("webhooks"))
     {
-        const char *state = status["webhooks"]["state"];
+        const char *state = status["webhooks"]["state"] | "";
 
         if (strcmp(state, "shutdown") == 0)
         {
@@ -220,7 +254,7 @@ void KlipperPrinter::parse_state_min(JsonDocument &in, PrinterDataMinimal* data)
             {
                 data->state = PrinterState::PrinterStatePaused;
             }
-            else if (strcmp(state, "complete") == 0 || strcmp(state, "cancelled") == 0 || strcmp(state, "standby") == 0)
+            else if (strcmp(state, "complete") == 0 || strcmp(state, "cancelled") == 0 || strcmp(state, "standby") == 0 || strcmp(state, "error") == 0)
             {
                 data->state = PrinterState::PrinterStateIdle;
             }
@@ -239,8 +273,9 @@ Macros KlipperPrinter::parse_macros(JsonDocument &in)
     for (JsonPair i : result)
     {
         const char *key = i.key().c_str();
-        const char *value = i.value().as<String>().c_str();
-        if (strcmp(value, "CYD_SCREEN_MACRO") == 0)
+        const char *value = i.value() | "";
+
+        if (macros.count < 32 && strcmp(value, "CYD_SCREEN_MACRO") == 0)
         {
             char *macro = (char *)malloc(strlen(key) + 1);
             strcpy(macro, key);
@@ -259,7 +294,7 @@ int KlipperPrinter::parse_macros_count(JsonDocument &in)
 
     for (JsonPair i : result)
     {
-        const char *value = i.value().as<String>().c_str();
+        const char *value = i.value() | "";
         if (strcmp(value, "CYD_SCREEN_MACRO") == 0)
         {
             count++;
@@ -280,8 +315,14 @@ PowerDevices KlipperPrinter::parse_power_devices(JsonDocument &in)
 
     for (JsonObject i : result)
     {
-        const char *device_name = i["device"];
-        const char *device_state = i["status"];
+        const char *device_name = i["device"] | "";
+        const char *device_state = i["status"] | "";
+
+        if (power_devices.count >= 16)
+        {
+            break;
+        }
+
         power_devices.power_devices[power_devices.count] = (char *)malloc(strlen(device_name) + 1);
         strcpy(power_devices.power_devices[power_devices.count], device_name);
         power_devices.power_states[power_devices.count] = strcmp(device_state, "on") == 0;

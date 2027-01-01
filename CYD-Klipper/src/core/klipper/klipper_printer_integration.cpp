@@ -4,6 +4,13 @@
 #include <UrlEncode.h>
 #include <ArduinoJson.h>
 #include <list>
+#include "../printer_commands.h"
+#include "../clock.h"
+
+// Moonraker can freeze for half a minute while a print starts. It still accepts connections then, but doesn't answer.
+// Keep showing the last data that long (marked as old by the interface) before calling the printer offline
+#define PRINTER_BUSY_MAX_MS 45000
+#define PRINTER_MAX_FAILS 5
 
 void KlipperPrinter::configure_http_client(HTTPClient &client, String url_part, bool stream, int timeout)
 {
@@ -40,6 +47,13 @@ int KlipperPrinter::get_slicer_time_estimate_s()
 
 bool KlipperPrinter::send_gcode(const char *gcode, bool wait)
 {
+#ifdef CYD_DECK_UI
+    if (queues_commands)
+    {
+        return printer_command_send(printer_config, gcode, !wait);
+    }
+#endif
+
     HTTPClient client;
     configure_http_client(client, "/printer/gcode/script?script=" + urlEncode(gcode), false, wait ? 5000 : 750);
     LOG_F(("Sending gcode: %s\n", gcode))
@@ -123,8 +137,19 @@ bool KlipperPrinter::execute_feature(PrinterFeatures feature)
             return send_gcode("CANCEL_PRINT");
         case PrinterFeatureEmergencyStop:
             LOG_LN("Sending estop");
-            send_gcode("M112", false);
-            send_emergency_stop();
+#ifdef CYD_DECK_UI
+            if (queues_commands)
+            {
+                printer_command_emergency_stop(printer_config);
+                return true;
+            }
+#endif
+            
+            // M112 waits until the running command is done, so it is only the second choice
+            if (!send_emergency_stop())
+            {
+                send_gcode("M112", false);
+            }
 
             return true;
         case PrinterFeatureExtrude:
@@ -156,7 +181,9 @@ bool KlipperPrinter::execute_feature(PrinterFeatures feature)
                 return send_gcode("M83\nG1 E-25 F300");
             }
         case PrinterFeatureCooldown:
-            return send_gcode("M104 S0\nM140 S0");
+            return send_gcode((supported_temperature_devices & PrinterTemperatureDeviceChamber)
+                ? "M141 S0\nM104 S0\nM140 S0"
+                : "M104 S0\nM140 S0");
         default:
             LOG_F(("Unsupported printer feature %d", feature));
     }
@@ -172,27 +199,51 @@ bool KlipperPrinter::connect()
 bool KlipperPrinter::fetch()
 {
     HTTPClient client;
-    configure_http_client(client, "/printer/objects/query?extruder&heater_bed&toolhead&gcode_move&virtual_sdcard&print_stats&webhooks&fan&display_status", true, 1000);
+    configure_http_client(client, "/printer/objects/query?extruder&heater_bed&toolhead&gcode_move&virtual_sdcard&print_stats&webhooks&fan&display_status&heater_generic%20chamber&fan_generic%20cooling_fan&fan_generic%20auxiliary_cooling_fan&fan_generic%20chamber_circulation_fan", true, 1000);
 
+    const char* headers[] = {"Date"};
+    client.collectHeaders(headers, 1);
     int http_code = client.GET();
+#ifdef TEST_PRINTER_FAILURES
+    if (millis() > 30000 && millis() < 60000) http_code = HTTPC_ERROR_READ_TIMEOUT;
+    if (millis() > 70000 && millis() < 85000) http_code = HTTPC_ERROR_CONNECTION_REFUSED;
+#endif
+    JsonDocument doc;
+
+    // An answer that was cut off counts as no answer
+    if (http_code == 200 && deserializeJson(doc, client.getStream()))
+    {
+        http_code = HTTPC_ERROR_READ_TIMEOUT;
+    }
+
     if (http_code == 200)
     {
+        clock_from_header(client.header("Date"));
+
         if (printer_data.state == PrinterStateOffline)
         {
             printer_data.state = PrinterStateError;
         }
 
         klipper_request_consecutive_fail_count = 0;
-        JsonDocument doc;
-        deserializeJson(doc, client.getStream());
+        last_data_ms = millis();
+        busy = false;
         parse_state(doc);
     }
     else
     {
-        klipper_request_consecutive_fail_count++;
+        busy = http_code == HTTPC_ERROR_READ_TIMEOUT;
+
+        if (klipper_request_consecutive_fail_count < PRINTER_MAX_FAILS)
+        {
+            klipper_request_consecutive_fail_count++;
+        }
+
         LOG_F(("Failed to fetch printer data: %d\n", http_code));
 
-        if (klipper_request_consecutive_fail_count >= 5) 
+        bool wait_longer = busy && last_data_ms != 0 && millis() - last_data_ms < PRINTER_BUSY_MAX_MS;
+
+        if (klipper_request_consecutive_fail_count >= PRINTER_MAX_FAILS && !wait_longer)
         {
             printer_data.state = PrinterStateOffline;
             return false;
@@ -375,6 +426,13 @@ Files KlipperPrinter::get_files()
 
 bool KlipperPrinter::start_file(const char *filename)
 {
+#ifdef CYD_DECK_UI
+    if (queues_commands)
+    {
+        return printer_command_start_file(printer_config, filename);
+    }
+#endif
+
     HTTPClient client;
     configure_http_client(client, "/printer/print/start?filename=" + urlEncode(filename), false, 1000);
 
@@ -394,6 +452,9 @@ bool KlipperPrinter::set_target_temperature(PrinterTemperatureDevice device, uns
             break;
         case PrinterTemperatureDeviceNozzle1:
             sprintf(gcode, "M104 S%d", temperature);
+            break;
+        case PrinterTemperatureDeviceChamber:
+            sprintf(gcode, "M141 S%d", temperature);
             break;
         default:
             LOG_F(("Unknown temperature device %d was requested to heat to %.2f", device, temperature));
@@ -505,7 +566,8 @@ KlipperConnectionStatus connection_test_klipper(PrinterConfiguration* config)
     try {
         http_code = client.GET();
 
-        if (http_code == 403)
+        // Moonraker answers 401 to a wrong key
+        if (http_code == 401 || http_code == 403)
         {
             return KlipperConnectionStatus::ConnectAuthRequired;
         }

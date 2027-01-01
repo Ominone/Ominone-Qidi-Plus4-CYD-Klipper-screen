@@ -21,7 +21,12 @@
         #define CYD_SCREEN_HEIGHT_PX LCD_WIDTH
     #endif
 
-    #define CYD_SCREEN_PANEL_HEIGHT_PX CYD_SCREEN_HEIGHT_PX
+    #ifdef CYD_DECK_UI
+        // Tabs along the bottom instead of a sidebar
+        #define CYD_SCREEN_PANEL_HEIGHT_PX (CYD_SCREEN_HEIGHT_PX - 64)
+    #else
+        #define CYD_SCREEN_PANEL_HEIGHT_PX CYD_SCREEN_HEIGHT_PX
+    #endif
     #define CYD_SCREEN_PANEL_WIDTH_PX \
         (CYD_SCREEN_WIDTH_PX - CYD_SCREEN_SIDEBAR_SIZE_PX)
 #endif

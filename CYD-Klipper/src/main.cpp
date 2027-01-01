@@ -10,22 +10,42 @@
 #include <Esp.h>
 #include "core/lv_setup.h"
 #include "ui/ota_setup.h"
+#include "demo/demo.h"
+#include "core/clock.h"
 
 void setup() {
     Serial.begin(115200);
     serial_console::greet();
+    demo_load();
     load_global_config();
+    clock_load();
     screen_setup();
     lv_setup();
-    LOG_LN("Screen init done");
+    Serial.println("Screen init done");
     
-    wifi_init();
-    ota_init();
+    if (demo_is_on())
+    {
+        demo_start_server();
+    }
+    else
+    {
+        wifi_init();
+#ifndef CYD_DECK_UI // The updates of the original project don't fit this version
+        ota_init();
+#endif
+        clock_start();
+    }
+
     ip_init();
     data_setup();
 
     nav_style_setup();
     main_ui_setup();
+
+    if (demo_is_on())
+    {
+        demo_show_mark();
+    }
 }
 
 void loop(){

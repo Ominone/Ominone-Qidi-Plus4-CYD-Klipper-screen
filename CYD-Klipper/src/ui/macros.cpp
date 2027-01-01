@@ -1,5 +1,6 @@
 #include "macros.h"
 #include "ui_utils.h"
+#include "deck/deck_ui.h"
 #include <Esp.h>
 #include "../core/current_printer.h"
 #include "../core/data_setup.h"
@@ -38,7 +39,11 @@ int macros_add_macros_to_panel(lv_obj_t * root_panel, BasePrinter* printer)
     {
         const char* macro = macros.macros[i];
         lv_obj_on_destroy_free_data(root_panel, macro);
+#ifdef CYD_DECK_UI
+        deck_macro_row(root_panel, macro, macro_run, macro);
+#else
         lv_create_custom_menu_button(macro, root_panel, macro_run, "Run", (void*)macro);
+#endif
     }
 
     free(macros.macros);
@@ -76,7 +81,11 @@ int macros_add_power_devices_to_panel(lv_obj_t * root_panel, BasePrinter* printe
         storage->power_device_name = power_device_name;
         lv_obj_on_destroy_free_data(root_panel, storage);
         lv_obj_on_destroy_free_data(root_panel, power_device_name);
+#ifdef CYD_DECK_UI
+        deck_power_row(root_panel, power_device_name, power_device_toggle, power_device_state, storage);
+#else
         lv_create_custom_menu_switch(power_device_name, root_panel, power_device_toggle, power_device_state, (void*)storage);
+#endif
     }
 
     free(devices.power_devices);

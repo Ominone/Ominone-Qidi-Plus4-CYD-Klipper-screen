@@ -5,15 +5,8 @@ permissions:
     id-token: write
 
 on:
-  push:
-    branches:
-      - '*'
-    tags-ignore:
-      - '*'
-  pull_request:
+  # Only by hand: this builds the original CYD-Klipper boards, not the CrowPanel 7" version
   workflow_dispatch:
-  release:
-    types: [created]
 
 jobs:
   build:

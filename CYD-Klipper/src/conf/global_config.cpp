@@ -1,6 +1,7 @@
 #include <Preferences.h>
 #include "global_config.h"
 #include "lvgl.h"
+#include "../demo/demo.h"
 
 GlobalConfig global_config = {0};
 TemporaryConfig temporary_config = {0};
@@ -18,6 +19,10 @@ ColorDefinition color_defs[] = {
 
 void write_global_config()
 {
+    // The demo has its own settings in memory, which may not replace the real ones
+    if (demo_is_on())
+        return;
+
     Preferences preferences;
     preferences.begin("global_config", false);
     preferences.putBytes("global_config", &global_config, sizeof(global_config));
@@ -195,6 +200,9 @@ void load_global_config()
     preferences.begin("global_config", true);
     preferences.getBytes("global_config", &global_config, sizeof(global_config));
     preferences.end();
+
+    if (demo_is_on())
+        demo_apply_config();
 
     #if defined REPO_DEVELOPMENT  &&  REPO_DEVELOPMENT == 1
         temporary_config.debug = true;

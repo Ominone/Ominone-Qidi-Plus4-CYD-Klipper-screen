@@ -7,20 +7,20 @@
 
 bool send_gcode_blocking(const char *gcode, bool wait = true)
 {
-    freeze_request_thread();
     KlipperPrinter* printer = (KlipperPrinter*)get_current_printer(); // TODO: pass by ref
+    if (!printer->queues_commands) freeze_request_thread();
     bool result = printer->send_gcode(gcode);
-    unfreeze_request_thread();
+    if (!printer->queues_commands) unfreeze_request_thread();
 
     return result;
 }
 
 bool move_printer_blocking(const char* axis, float amount, bool relative)
 {
-    freeze_request_thread();
     KlipperPrinter* printer = (KlipperPrinter*)get_current_printer(); // TODO: pass by ref
+    if (!printer->queues_commands) freeze_request_thread();
     bool result = printer->move_printer(axis, amount, relative);
-    unfreeze_request_thread();
+    if (!printer->queues_commands) unfreeze_request_thread();
 
     return result;
 }
@@ -41,6 +41,51 @@ static void set_fan_speed(lv_event_t * e){
 }
 
 FAN_SPEED_COLUMN(set_fan_speed, klipper_fan_speed_columns)
+
+// QIDI printers have more fans: M106 P2 is the auxiliary fan, M106 P3 the chamber fan. Use M106 instead of
+// SET_FAN_SPEED, because it can do more: on the Max 4, turning on the chamber fan also turns off the chamber heater
+static void set_aux_fan_speed(lv_event_t * e){
+    char gcode[24];
+    sprintf(gcode, "M106 P2 S%d", fan_percent_to_byte((int)lv_event_get_user_data(e)));
+    send_gcode_blocking(gcode);
+}
+
+static void set_chamber_fan_speed(lv_event_t * e){
+    char gcode[24];
+    sprintf(gcode, "M106 P3 S%d", fan_percent_to_byte((int)lv_event_get_user_data(e)));
+    send_gcode_blocking(gcode);
+}
+
+FAN_SPEED_COLUMN(set_aux_fan_speed, klipper_aux_fan_speed_columns)
+FAN_SPEED_COLUMN(set_chamber_fan_speed, klipper_chamber_fan_speed_columns)
+
+static void set_fan_label(lv_event_t * e, const char* format, float speed) {
+    char data[32];
+    snprintf(data, sizeof(data), format, speed > 0 ? speed * 100 : 0.0f);
+    lv_label_set_text(lv_event_get_target(e), data);
+}
+
+static float get_aux_fan_speed() { return ((KlipperPrinter*)get_current_printer())->aux_fan_speed; }
+static float get_chamber_fan_speed() { return ((KlipperPrinter*)get_current_printer())->chamber_fan_speed; }
+
+static void set_part_fan_button_text(lv_event_t * e) { set_fan_label(e, "Part fan\n%.0f%%", get_current_printer_data()->fan_speed); }
+static void set_aux_fan_button_text(lv_event_t * e) { set_fan_label(e, "Aux fan\n%.0f%%", get_aux_fan_speed()); }
+static void set_chamber_fan_button_text(lv_event_t * e) { set_fan_label(e, "Chamber\n%.0f%%", get_chamber_fan_speed()); }
+static void set_part_fan_text(lv_event_t * e) { set_fan_label(e, "Part cooling fan: %.0f%%", get_current_printer_data()->fan_speed); }
+static void set_aux_fan_text(lv_event_t * e) { set_fan_label(e, "Auxiliary fan: %.0f%%", get_aux_fan_speed()); }
+static void set_chamber_fan_text(lv_event_t * e) { set_fan_label(e, "Chamber fan: %.0f%%", get_chamber_fan_speed()); }
+
+static void set_part_fan_value(lv_event_t * e) { set_fan_label(e, "%.0f%%", get_current_printer_data()->fan_speed); }
+static void set_aux_fan_value(lv_event_t * e) { set_fan_label(e, "%.0f%%", get_aux_fan_speed()); }
+static void set_chamber_fan_value(lv_event_t * e) { set_fan_label(e, "%.0f%%", get_chamber_fan_speed()); }
+static void set_speed_value(lv_event_t * e) { set_fan_label(e, "%.0f%%", get_current_printer_data()->speed_mult); }
+static void set_flow_value(lv_event_t * e) { set_fan_label(e, "%.0f%%", get_current_printer_data()->extrude_mult); }
+
+static void set_zoffset_value(lv_event_t * e) {
+    char data[24];
+    snprintf(data, sizeof(data), "%.3f mm", ((KlipperPrinter*)get_current_printer())->gcode_offset[2]);
+    lv_label_set_text(lv_event_get_target(e), data);
+}
 
 static void set_zoffset_text(lv_event_t * e) {
     lv_obj_t * label = lv_event_get_target(e);
@@ -104,7 +149,7 @@ static void set_speed_mult(lv_event_t * e){
 
 static void set_speed_mult_offset(lv_event_t * e){
     int speed = (int)lv_event_get_user_data(e);
-    float result = get_current_printer_data()->speed_mult * 100 + speed;
+    float result = LV_MAX(10, get_current_printer_data()->speed_mult * 100 + speed);
     get_current_printer_data()->speed_mult = result / 100;
     char gcode[16];
     sprintf(gcode, "M220 S%.0f", result);
@@ -140,7 +185,7 @@ static void set_extrude_mult(lv_event_t * e){
 
 static void set_extrude_mult_offset(lv_event_t * e){
     int speed = (int)lv_event_get_user_data(e);
-    float result = get_current_printer_data()->extrude_mult * 100 + speed;
+    float result = LV_MAX(10, get_current_printer_data()->extrude_mult * 100 + speed);
     get_current_printer_data()->extrude_mult = result / 100;
     char gcode[16];
     sprintf(gcode, "M221 S%.0f", result);
@@ -162,6 +207,18 @@ static void open_fan_speed_panel(lv_event_t * e){
     lv_create_fullscreen_button_matrix_popup(lv_scr_act(), set_fan_speed_text, klipper_fan_speed_columns, 3);
 }
 
+static void open_part_fan_panel(lv_event_t * e){
+    lv_create_fullscreen_button_matrix_popup(lv_scr_act(), set_part_fan_text, klipper_fan_speed_columns, 3);
+}
+
+static void open_aux_fan_panel(lv_event_t * e){
+    lv_create_fullscreen_button_matrix_popup(lv_scr_act(), set_aux_fan_text, klipper_aux_fan_speed_columns, 3);
+}
+
+static void open_chamber_fan_panel(lv_event_t * e){
+    lv_create_fullscreen_button_matrix_popup(lv_scr_act(), set_chamber_fan_text, klipper_chamber_fan_speed_columns, 3);
+}
+
 static void open_zoffset_panel(lv_event_t * e){
     lv_create_fullscreen_button_matrix_popup(lv_scr_act(), set_zoffset_text_ex, zoffset_columns, get_current_printer_data()->state == PrinterStateIdle ? 3 : 2);
 }
@@ -174,15 +231,35 @@ static void open_extrude_mult_panel(lv_event_t * e){
     lv_create_fullscreen_button_matrix_popup(lv_scr_act(), set_extrude_mult_text, extrude_mult_columns, 2);
 }
 
-static PrinterUiPanel klipper_ui_panels[4] {
-    { .set_label = (void*)set_fan_speed_text, .open_panel = (void*)open_fan_speed_panel },
-    { .set_label = (void*)set_zoffset_text, .open_panel = (void*)open_zoffset_panel },
-    { .set_label = (void*)set_speed_mult_text, .open_panel = (void*)open_speed_mult_panel },
-    { .set_label = (void*)set_extrude_mult_text, .open_panel = (void*)open_extrude_mult_panel }
-};
-
 void KlipperPrinter::init_ui_panels()
 {
-    custom_menus_count = 4;
-    custom_menus = klipper_ui_panels;
+    int count = 0;
+
+    if (aux_fan_speed >= 0 || chamber_fan_speed >= 0)
+    {
+        ui_panels[count++] = { (void*)set_part_fan_button_text, (void*)open_part_fan_panel, true, "Part fan", (void*)set_part_fan_value };
+
+        if (aux_fan_speed >= 0)
+        {
+            ui_panels[count++] = { (void*)set_aux_fan_button_text, (void*)open_aux_fan_panel, true, "Aux fan", (void*)set_aux_fan_value };
+        }
+
+        if (chamber_fan_speed >= 0)
+        {
+            ui_panels[count++] = { (void*)set_chamber_fan_button_text, (void*)open_chamber_fan_panel, true, "Chamber fan", (void*)set_chamber_fan_value };
+        }
+    }
+    else
+    {
+        ui_panels[count++] = { (void*)set_fan_speed_text, (void*)open_fan_speed_panel, false, "Part fan", (void*)set_part_fan_value };
+    }
+
+    ui_panels[count++] = { (void*)set_zoffset_text, (void*)open_zoffset_panel, false, "Z offset", (void*)set_zoffset_value,
+        (void*)set_zoffset, { "-0.01", "+0.01" }, { "-0.01", "+0.01" } };
+    ui_panels[count++] = { (void*)set_speed_mult_text, (void*)open_speed_mult_panel, false, "Speed", (void*)set_speed_value,
+        (void*)set_speed_mult_offset, { "-5%", "+5%" }, { (void*)-5, (void*)5 } };
+    ui_panels[count++] = { (void*)set_extrude_mult_text, (void*)open_extrude_mult_panel, false, "Flow", (void*)set_flow_value,
+        (void*)set_extrude_mult_offset, { "-1%", "+1%" }, { (void*)-1, (void*)1 } };
+    custom_menus = ui_panels;
+    custom_menus_count = count;
 }

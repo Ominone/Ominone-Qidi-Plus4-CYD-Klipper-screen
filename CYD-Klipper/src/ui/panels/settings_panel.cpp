@@ -1,3 +1,6 @@
+#include "../deck/deck_ui.h"
+#include "../deck/deck_icons.h"
+#include "../alerts.h"
 #include "lvgl.h"
 #include "panel.h"
 #include "../../core/screen_driver.h"
@@ -9,6 +12,7 @@
 #include "../ota_setup.h"
 #include "../nav_buttons.h"
 #include "../../core/printer_integration.hpp"
+#include "../../demo/demo.h"
 
 #ifndef REPO_VERSION
     #define REPO_VERSION "Unknown"
@@ -170,6 +174,125 @@ static void estimated_time_dropdown(lv_event_t * e){
     write_global_config();
 }
 
+#ifdef CYD_DECK_UI
+static void show_messages_switch(lv_event_t* e){
+    global_config.disable_m117_messaging = !lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED);
+    write_global_config();
+}
+
+// These restart the screen, so they need a second tap
+static void change_wifi_click(lv_event_t* e){
+    if (deck_confirm_click(e, "Change"))
+        reset_wifi_click(e);
+}
+
+static void change_printer_click(lv_event_t* e){
+    if (deck_confirm_click(e, "Change"))
+        reset_ip_click(e);
+}
+
+static void restart_click(lv_event_t* e){
+    if (deck_confirm_click(e, "Restart"))
+        reset_click(e);
+}
+
+static void demo_click(lv_event_t* e){
+    if (deck_confirm_click(e, demo_is_on() ? "Leave" : "Start"))
+        demo_switch(!demo_is_on());
+}
+
+static void turn_picture_click(lv_event_t* e){
+    if (!deck_confirm_click(e, "Turn"))
+        return;
+
+    global_config.rotate_screen = !global_config.rotate_screen;
+    write_global_config();
+    ESP.restart();
+}
+
+static int find_option(const unsigned char* values, int count, int value)
+{
+    for (int i = 0; i < count; i++){
+        if (values[i] == value)
+            return i;
+    }
+
+    return 0;
+}
+
+static void add_screen_section(lv_obj_t* list, bool during_setup)
+{
+    lv_obj_t* section = deck_settings_section(list, "Screen", &deck_icon_screen_24, 0x5FB8FF);
+    deck_settings_dropdown(deck_settings_row(section, "Brightness", NULL), brightness_dropdown, brightness_options,
+        find_option(brightness_options_values, SIZEOF(brightness_options_values), global_config.brightness));
+
+    if (!during_setup)
+    {
+        deck_settings_dropdown(deck_settings_row(section, "Turn off after", "Touch the screen to wake it"), wake_timeout_dropdown,
+            "1 min\n2 min\n5 min\n10 min\n15 min\n30 min\n1 hour\n2 hours\n4 hours",
+            find_option((const unsigned char*)wake_timeout_options_values, SIZEOF(wake_timeout_options_values), global_config.screen_timeout));
+        deck_settings_add_accent(section);
+        deck_settings_switch(deck_settings_row(section, "Stay on while printing", "Uses more battery"), on_during_print_switch, global_config.on_during_print);
+    }
+
+    deck_settings_button(deck_settings_row(section, "Turn picture upside down", "Restarts the screen"), "Turn", turn_picture_click);
+}
+
+static void add_about_section(lv_obj_t* list)
+{
+    lv_obj_t* section = deck_settings_section(list, "About", &deck_icon_info_24, 0xB4BFC8);
+    deck_settings_text(deck_settings_row(section, "Version", NULL), REPO_VERSION);
+    deck_settings_button(deck_settings_row(section, "Restart the screen", "Doesn't affect the printer"), "Restart", restart_click);
+}
+
+// Also shown from the Wi-Fi setup, before there is a printer
+void settings_section_device(lv_obj_t* panel)
+{
+    add_screen_section(panel, true);
+    add_about_section(panel);
+}
+
+void settings_panel_init(lv_obj_t* panel){
+    PrinterConfiguration* config = get_current_printer()->printer_config;
+    bool is_klipper = config->printer_type == PrinterTypeKlipper || config->printer_type == PrinterTypeKlipperSerial;
+    lv_obj_t* list = deck_settings_list(panel);
+
+    if (demo_is_on())
+    {
+        lv_obj_t* demo = deck_settings_section(list, "Demo", &deck_icon_play_24, 0xC39BFF);
+        deck_settings_button(deck_settings_row(demo, "Leave the demo", "Restarts, then connects to your real printer"), "Leave", demo_click);
+    }
+
+    add_screen_section(list, false);
+    deck_settings_add_preheat(deck_settings_section(list, "Preheat buttons", &deck_icon_bed_24, 0xF5B649));
+    alerts_add_settings(list);
+
+    lv_obj_t* section = deck_settings_section(list, "Printing", &deck_icon_nozzle_24, 0xFF9470);
+
+    if (is_klipper)
+    {
+        deck_settings_dropdown(deck_settings_row(section, "Time left is based on", global_config.multi_printer_mode ? "Saved for this printer only" : NULL),
+            estimated_time_dropdown, "Progress\nMixed\nSlicer", config->remaining_time_calc_mode);
+        deck_settings_switch(deck_settings_row(section, "Show printer messages", "Pops up messages sent with M117"), show_messages_switch, !global_config.disable_m117_messaging);
+        deck_settings_switch(deck_settings_row(section, "Use my own filament macros", "Load and Unload run FILAMENT_EXTRUDE and FILAMENT_RETRACT"), filament_move_mode_switch, config->custom_filament_move_macros);
+    }
+
+    deck_settings_switch(deck_settings_row(section, "Sort macros by name", NULL), sort_macros_switch, global_config.sort_macros);
+
+    section = deck_settings_section(list, "Connection", &deck_icon_wifi_24, 0x74D68F);
+    deck_settings_button(deck_settings_row(section, "Wi-Fi", "Restarts, then asks for your network"), "Change", change_wifi_click);
+    deck_settings_button(deck_settings_row(section, "Printer address", "Restarts, then asks for the address and key"), "Change", change_printer_click);
+    deck_settings_switch(deck_settings_row(section, "More than one printer", "Adds a Printers tab"), multi_printer_switch, global_config.multi_printer_mode);
+
+    if (!demo_is_on() && demo_is_available())
+    {
+        section = deck_settings_section(list, "Demo", &deck_icon_play_24, 0xC39BFF);
+        deck_settings_button(deck_settings_row(section, "Demo mode", "A pretend printer, for showing the screen without Wi-Fi"), "Start", demo_click);
+    }
+
+    add_about_section(list);
+}
+#else
 #define PRINTER_SPECIFIC_SETTING global_config.multi_printer_mode ? "Stored per printer" : NULL
 
 void settings_section_theming(lv_obj_t* panel)
@@ -306,3 +429,4 @@ void settings_panel_init(lv_obj_t* panel){
     settings_section_behaviour(panel);
     settings_section_device(panel);
 }
+#endif // CYD_DECK_UI

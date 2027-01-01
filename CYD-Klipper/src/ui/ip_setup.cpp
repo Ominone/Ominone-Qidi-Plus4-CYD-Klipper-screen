@@ -13,6 +13,8 @@
 #include "../core/screen_driver.h"
 #include "../core/klipper-serial/serial_klipper_printer_integration.hpp"
 #include "../core/octoprint/octoprint_printer_integration.hpp"
+#include "deck/deck_ui.h"
+#include "deck/deck_icons.h"
 
 void show_ip_entry();
 void choose_printer_type();
@@ -34,11 +36,12 @@ static const lv_btnmatrix_ctrl_t kb_ctrl[] = {
     LV_KEYBOARD_CTRL_BTN_FLAGS | 6, 4, 4, 4, 4, 4, 4, 4, 4, 4, LV_KEYBOARD_CTRL_BTN_FLAGS | 6
 };
 
+// Lowercase: Moonraker compares its API key exactly, and creates it in lowercase
 static const char * hex_numpad_map[] = {
-    "1", "2", "3", "F", LV_SYMBOL_BACKSPACE, "\n",
-    "4", "5", "6", "E", LV_SYMBOL_OK, "\n",
-    "7", "8", "9", "D", LV_SYMBOL_LEFT, "\n",
-    "0", "A", "B", "C", LV_SYMBOL_RIGHT, NULL
+    "1", "2", "3", "f", LV_SYMBOL_BACKSPACE, "\n",
+    "4", "5", "6", "e", LV_SYMBOL_OK, "\n",
+    "7", "8", "9", "d", LV_SYMBOL_LEFT, "\n",
+    "0", "a", "b", "c", LV_SYMBOL_RIGHT, NULL
 };
 
 static const lv_btnmatrix_ctrl_t hex_numpad_ctrl[] = {
@@ -187,6 +190,8 @@ static void keyboard_event_ip_entry(lv_event_t * e) {
     else if (code == LV_EVENT_READY) 
     {
         PrinterType type = global_config.printer_config[global_config.printer_index].printer_type;
+        lv_label_set_text(main_label, "Connecting...");
+        lv_refr_now(NULL);
 
         if (type == PrinterType::PrinterTypeKlipper)
         {
@@ -198,11 +203,11 @@ static void keyboard_event_ip_entry(lv_event_t * e) {
             }
             else if (klipper_status == KlipperConnectionStatus::ConnectAuthRequired)
             {
-                lv_label_set_text(main_label, "Incorrect authorisation");
+                lv_label_set_text(main_label, global_config.printer_config[global_config.printer_index].auth_configured ? "The API key is wrong" : "The printer needs its API key");
             }
             else
             {
-                lv_label_set_text(main_label, "Failed to connect");
+                lv_label_set_text(main_label, "No answer. Check the address and port");
             }
         }
         else if (type == PrinterType::PrinterTypeBambuLocal)
@@ -242,8 +247,98 @@ static void keyboard_event_ip_entry(lv_event_t * e) {
     }
 }
 
+#ifdef CYD_DECK_UI
+static lv_obj_t* ip_first_entry;
+
+static void click_connect(lv_event_t* e)
+{
+    lv_event_send(ip_first_entry, LV_EVENT_READY, NULL);
+}
+
+static lv_obj_t* add_entry(lv_obj_t* parent, int x, int y, int width, const char* title, int max_length)
+{
+    lv_obj_t* label = lv_label_create(parent);
+    lv_label_set_text(label, title);
+    lv_obj_set_style_text_color(label, lv_color_hex(0xB4BFC8), 0);
+    lv_obj_set_pos(label, x, y);
+    lv_obj_t* entry = lv_textarea_create(parent);
+    lv_textarea_set_one_line(entry, true);
+    lv_textarea_set_max_length(entry, max_length);
+    lv_obj_set_width(entry, width);
+    lv_obj_set_pos(entry, x, y + 24);
+    return entry;
+}
+
+static void deck_show_ip_entry()
+{
+    PrinterConfiguration* config = &global_config.printer_config[global_config.printer_index];
+    bool bambu = config->printer_type == PrinterType::PrinterTypeBambuLocal;
+    bool klipper = config->printer_type == PrinterType::PrinterTypeKlipper;
+    bool serial = config->printer_type == PrinterType::PrinterTypeKlipperSerial;
+    lv_obj_clean(lv_scr_act());
+
+    lv_obj_t* bar = deck_setup_bar(klipper ? "Your Klipper printer" : bambu ? "Your Bambu printer" : serial ? "Klipper over USB" : "Your OctoPrint printer", return_to_choose_printer_type);
+    main_label = lv_obj_get_child(bar, 0);
+    if (!serial) deck_bar_button(bar, "Connect", 130, click_connect, true);
+    if (global_config.multi_printer_mode) deck_bar_button(bar, LV_SYMBOL_HOME, 60, show_switch_printer_screen);
+
+    if (serial)
+    {
+        lv_obj_t* label = lv_label_create(lv_scr_act());
+        lv_label_set_text(label, "Connect the screen to a computer\nrunning the CYD-Klipper server");
+        lv_obj_center(label);
+        return;
+    }
+
+    if (!config->ip_configured)
+    {
+        config->printer_host[0] = '\0';
+        // Where Moonraker answers, unless someone changed it
+        config->klipper_port = klipper ? 7125 : bambu ? 0 : 80;
+    }
+
+    if (!config->auth_configured)
+    {
+        config->printer_auth[0] = '\0';
+    }
+
+    lv_obj_t* root = lv_scr_act();
+    const int width = CYD_SCREEN_WIDTH_PX - 40;
+    const int port_width = bambu ? 260 : 130;
+    lv_obj_t* host_entry = add_entry(root, 20, 76, width - port_width - 12, "Address, like 192.168.1.50", 64);
+    lv_obj_t* port_entry = add_entry(root, 20 + width - port_width, 76, port_width, bambu ? "Access code" : "Port", bambu ? 8 : 5);
+    lv_obj_t* auth_entry = add_entry(root, 20, 154, width, bambu ? "Serial number" : klipper ? "API key, only if your printer asks for one" : "API key", klipper || bambu ? 32 : 48);
+    lv_obj_add_flag(host_entry, LV_OBJ_FLAG_USER_1);
+    lv_obj_add_flag(auth_entry, klipper ? LV_OBJ_FLAG_USER_2 : LV_OBJ_FLAG_USER_3);
+    ip_first_entry = host_entry;
+
+    char port[10] = "";
+    if (config->klipper_port != 0) snprintf(port, sizeof(port), "%d", config->klipper_port);
+    lv_textarea_set_text(host_entry, config->printer_host);
+    lv_textarea_set_text(port_entry, port);
+    lv_textarea_set_text(auth_entry, config->printer_auth);
+    lv_obj_add_event_cb(host_entry, host_update, LV_EVENT_VALUE_CHANGED, NULL);
+    lv_obj_add_event_cb(port_entry, port_update, LV_EVENT_VALUE_CHANGED, NULL);
+    lv_obj_add_event_cb(auth_entry, auth_update, LV_EVENT_VALUE_CHANGED, NULL);
+
+    lv_obj_t* keyboard = lv_keyboard_create(root);
+    lv_obj_set_height(keyboard, 246);
+    lv_keyboard_set_map(keyboard, LV_KEYBOARD_MODE_USER_1, kb_map, kb_ctrl);
+    lv_keyboard_set_map(keyboard, LV_KEYBOARD_MODE_USER_2, hex_numpad_map, hex_numpad_ctrl);
+    lv_obj_add_event_cb(host_entry, keyboard_event_ip_entry, LV_EVENT_ALL, keyboard);
+    lv_obj_add_event_cb(port_entry, keyboard_event_ip_entry, LV_EVENT_ALL, keyboard);
+    lv_obj_add_event_cb(auth_entry, keyboard_event_ip_entry, LV_EVENT_ALL, keyboard);
+    lv_keyboard_set_mode(keyboard, LV_KEYBOARD_MODE_USER_1);
+    lv_keyboard_set_textarea(keyboard, host_entry);
+}
+#endif
+
 void show_ip_entry()
 {
+#ifdef CYD_DECK_UI
+    deck_show_ip_entry();
+    return;
+#endif
     lv_obj_clean(lv_scr_act());
 
     lv_obj_t * root = lv_create_empty_panel(lv_scr_act());
@@ -327,8 +422,9 @@ void show_ip_entry()
         }
         else
         {
-            lv_textarea_set_text(port_entry, "80");
-            global_config.printer_config[global_config.printer_index].klipper_port = 80;
+            const bool is_klipper = global_config.printer_config[global_config.printer_index].printer_type == PrinterType::PrinterTypeKlipper;
+            lv_textarea_set_text(port_entry, is_klipper ? "7125" : "80");
+            global_config.printer_config[global_config.printer_index].klipper_port = is_klipper ? 7125 : 80;
         }
         
         global_config.printer_config[global_config.printer_index].printer_host[0] = '\0';
@@ -365,7 +461,7 @@ void show_ip_entry()
             lv_textarea_set_max_length(port_entry, 5);
             lv_textarea_set_placeholder_text(host_entry, "Klipper host");
             lv_textarea_set_placeholder_text(port_entry, "Port");
-            lv_textarea_set_placeholder_text(auth_entry, "Autorisation key (optional)");
+            lv_textarea_set_placeholder_text(auth_entry, "Authorisation key (optional)");
             break;
         case PrinterType::PrinterTypeBambuLocal:
             lv_label_set_text(main_label, "Bambu (Local) Setup");
@@ -458,6 +554,31 @@ void choose_printer_type()
     lv_obj_clean(lv_scr_act());
     global_config.printer_config[global_config.printer_index].ip_configured = false;
     global_config.printer_config[global_config.printer_index].auth_configured = false;
+
+#ifdef CYD_DECK_UI
+    deck_setup_bar("What kind of printer?");
+    lv_obj_t* list = deck_setup_list();
+
+    if (global_config.wifi_configured)
+    {
+        deck_setup_row(list, &deck_icon_wifi_24, "Klipper over Wi-Fi", "Qidi, Voron and most other Klipper printers", printer_type_klipper);
+    }
+
+    deck_setup_row(list, &deck_icon_macros_24, "Klipper over USB", "Needs the CYD-Klipper server on a computer", printer_type_serial_klipper);
+
+    if (global_config.wifi_configured)
+    {
+        deck_setup_row(list, &deck_icon_wifi_24, "Bambu over Wi-Fi", "Not tested on this screen", printer_type_bambu_local);
+        deck_setup_row(list, &deck_icon_wifi_24, "OctoPrint over Wi-Fi", "Not tested on this screen", printer_type_octoprint);
+    }
+
+    if (global_config.wifi_configuration_skipped)
+    {
+        deck_setup_row(list, &deck_icon_settings_24, "Set up Wi-Fi", "The screen restarts first", return_to_wifi_configuration);
+    }
+
+    return;
+#endif
 
     lv_obj_t * root = lv_create_empty_panel(lv_scr_act());
     lv_obj_set_size(root, CYD_SCREEN_WIDTH_PX, CYD_SCREEN_HEIGHT_PX);

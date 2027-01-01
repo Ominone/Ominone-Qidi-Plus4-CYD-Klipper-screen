@@ -9,6 +9,7 @@
 #include "panels/panel.h"
 #include "../core/lv_setup.h"
 #include "macros.h"
+#include "camera_view.h"
 
 void check_if_screen_needs_to_be_disabled(){
     if (global_config.on_during_print && get_current_printer_data()->state == PrinterState::PrinterStatePrinting){
@@ -31,9 +32,17 @@ static void on_state_change(void * s, lv_msg_t * m){
     else if (printer->state == PrinterState::PrinterStateError){
         nav_buttons_setup(PANEL_ERROR);
     }
+#ifdef CYD_SCREEN_CAMERA
+    else if (camera_view_is_open()) {
+        // Stay on the camera when a print starts, pauses or ends
+        camera_view_open();
+    }
+#endif
+#ifndef CYD_DECK_UI
     else if (printer->state == PrinterState::PrinterStateIdle) {
         nav_buttons_setup(PANEL_FILES);
     }
+#endif
     else {
         nav_buttons_setup(PANEL_PROGRESS);
     }

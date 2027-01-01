@@ -285,6 +285,13 @@ void ip(String argv[])
     strncpy(get_current_printer_config()->printer_host, argv[1].c_str(), sizeof(global_config.printer_config[0].printer_host)-1);
     get_current_printer_config()->klipper_port =  argv[2].toInt();
     get_current_printer_config()->ip_configured = true;
+
+    // Without a type the printer would be saved as complete but unusable
+    if (get_current_printer_config()->printer_type == PrinterType::PrinterTypeNone)
+    {
+        get_current_printer_config()->printer_type = PrinterType::PrinterTypeKlipper;
+    }
+
     get_current_printer_config()->setup_complete = true;
     write_global_config();
 }

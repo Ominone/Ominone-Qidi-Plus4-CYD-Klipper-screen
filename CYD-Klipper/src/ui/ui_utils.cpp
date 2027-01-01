@@ -166,7 +166,13 @@ void lv_create_keyboard_text_entry(lv_event_cb_t keyboard_callback, const char* 
     lv_keyboard_set_textarea(keyboard, ta);
 }
 
+#ifdef CYD_DECK_UI
+#define LINE_COLOR 0x36414B
+const static lv_point_t line_points[] = { {0, 0}, {(short int)(CYD_SCREEN_PANEL_WIDTH_PX - CYD_SCREEN_GAP_PX * 3), 0} };
+#else
+#define LINE_COLOR 0xAAAAAA
 const static lv_point_t line_points[] = { {0, 0}, {(short int)((CYD_SCREEN_PANEL_WIDTH_PX - CYD_SCREEN_GAP_PX * 2) * 0.85f), 0} };
+#endif
 
 void lv_create_custom_menu_entry(const char* label_text, lv_obj_t* object, lv_obj_t* root_panel, bool set_height, const char * comment)
 {
@@ -196,7 +202,7 @@ void lv_create_custom_menu_entry(const char* label_text, lv_obj_t* object, lv_ob
     lv_obj_t * line = lv_line_create(root_panel);
     lv_line_set_points(line, line_points, 2);
     lv_obj_set_style_line_width(line, 1, 0);
-    lv_obj_set_style_line_color(line, lv_color_hex(0xAAAAAA), 0);
+    lv_obj_set_style_line_color(line, lv_color_hex(LINE_COLOR), 0);
 }
 
 #define DROPDOWN_WIDTH CYD_SCREEN_MIN_BUTTON_WIDTH_PX * 3.75

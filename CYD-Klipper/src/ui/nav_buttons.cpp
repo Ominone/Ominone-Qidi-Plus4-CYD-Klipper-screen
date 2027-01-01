@@ -1,7 +1,9 @@
+#ifndef CYD_DECK_UI
 #include "lvgl.h"
 #include "panels/panel.h"
 #include "nav_buttons.h"
 #include "ui_utils.h"
+#include "camera_view.h"
 #include <stdio.h>
 #include "../conf/global_config.h"
 #include "../core/printer_integration.hpp"
@@ -114,6 +116,12 @@ static void btn_click_conn(lv_event_t * e){
     nav_buttons_setup(PANEL_CONNECTING);
 }
 
+#ifdef CYD_SCREEN_CAMERA
+static void btn_click_camera(lv_event_t * e){
+    camera_view_open();
+}
+#endif
+
 void create_button(const char* icon, const char* name, lv_event_cb_t button_click, lv_event_cb_t label_update, lv_obj_t * root){
     lv_obj_t* btn = lv_btn_create(root);
     lv_obj_set_flex_grow(btn, 1);
@@ -173,6 +181,14 @@ void nav_buttons_setup(PANEL_TYPE active_panel){
 
         // Extrude/Temp
         create_button(LV_SYMBOL_WARNING, "?/?", btn_click_extrude, update_printer_data_temp, root_panel);
+
+#ifdef CYD_SCREEN_CAMERA
+        // Camera
+        if (get_current_printer()->printer_config->printer_type == PrinterType::PrinterTypeKlipper)
+        {
+            create_button(LV_SYMBOL_VIDEO, "Camera", btn_click_camera, NULL, root_panel);
+        }
+#endif
     }
     else if (get_current_printer_data()->state == PrinterState::PrinterStateError) {
         // Error UI
@@ -239,3 +255,4 @@ void nav_style_setup(){
     lv_style_init(&nav_button_text_style);
     lv_style_set_text_font(&nav_button_text_style, &CYD_SCREEN_FONT_SMALL);
 }
+#endif // CYD_DECK_UI

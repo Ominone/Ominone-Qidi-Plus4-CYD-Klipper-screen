@@ -65,12 +65,12 @@ void error_panel_init(lv_obj_t* panel)
 
     if (get_current_printer_data()->error_screen_features & PrinterFeatureRestart)
     {
-        create_button("Restart", btn_click_restart, button_row);
+        create_button("Restart Klipper", btn_click_restart, button_row);
     }
 
     if (get_current_printer_data()->error_screen_features & PrinterFeatureFirmwareRestart)
     {
-        create_button("FW Restart", btn_click_firmware_restart, button_row);
+        create_button("Restart firmware", btn_click_firmware_restart, button_row);
     }
 
     if (get_current_printer_data()->error_screen_features & PrinterFeatureIgnoreError)

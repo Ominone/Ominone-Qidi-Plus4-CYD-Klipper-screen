@@ -97,6 +97,9 @@ typedef struct _PrinterData {
         float smooth_time;
         int feedrate_mm_per_s;
         PrinterFeatures error_screen_features;
+        bool print_done;   // The last print ended well ...
+        bool print_failed; // ... or stopped with an error, until the next one starts
+        char print_error[120];
 } PrinterData;
 
 typedef struct {
@@ -128,6 +131,14 @@ typedef struct {
 typedef struct {
     void* set_label;  // type lv_event_cb_t
     void* open_panel; // type lv_event_cb_t
+    bool compact;     // Shares a row with the other compact ones, and has a label of two lines
+    // For interfaces that show the name and value apart. NULL if not supported
+    const char* name;
+    void* set_value;  // type lv_event_cb_t
+    // Buttons that change the value a little: down, up. NULL if there are none
+    void* step;       // type lv_event_cb_t
+    const char* step_text[2];
+    const void* step_data[2];
 } PrinterUiPanel;
 
 typedef struct {
@@ -153,6 +164,11 @@ class BasePrinter
         bool no_confirm_print_file = false;
 
         PrinterConfiguration* printer_config{};
+        // When the printer last sent its data (0 = never or not supported), and whether it accepts connections since
+        volatile unsigned long last_data_ms{};
+        volatile bool busy{};
+        // Commands are only put in a queue, so they don't have to wait for other requests
+        bool queues_commands{};
         PrinterFeatures supported_features{};
         PrinterTemperatureDevice supported_temperature_devices{};
         PrinterUiPanel* custom_menus{};

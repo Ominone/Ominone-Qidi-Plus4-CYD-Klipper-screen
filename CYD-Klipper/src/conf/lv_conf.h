@@ -49,7 +49,11 @@
 #define LV_MEM_CUSTOM 0
 #if LV_MEM_CUSTOM == 0
     /*Size of the memory available for `lv_mem_alloc()` in bytes (>= 2kB)*/
-    #define LV_MEM_SIZE (40U * 1024U)          /*[bytes]*/
+    #ifdef CYD_DECK_UI
+        #define LV_MEM_SIZE (64U * 1024U)      /*[bytes]*/
+    #else
+        #define LV_MEM_SIZE (40U * 1024U)          /*[bytes]*/
+    #endif
 
     /*Set an address for the memory pool instead of allocating it as a normal array. Can be in external SRAM too.*/
     #define LV_MEM_ADR 0     /*0: unused*/
@@ -247,7 +251,11 @@
 #endif
 
 /*1: Show CPU usage and FPS count*/
+#ifdef CYD_DECK_UI
+#define LV_USE_PERF_MONITOR 0 // Covers the tabs and keeps redrawing
+#else
 #define LV_USE_PERF_MONITOR REPO_DEVELOPMENT
+#endif
 #if LV_USE_PERF_MONITOR
     #define LV_USE_PERF_MONITOR_POS LV_ALIGN_BOTTOM_RIGHT
 #endif
@@ -364,7 +372,11 @@
 /*Optionally declare custom fonts here.
  *You can use these fonts as default font too and they will be available globally.
  *E.g. #define LV_FONT_CUSTOM_DECLARE   LV_FONT_DECLARE(my_font_1) LV_FONT_DECLARE(my_font_2)*/
+#ifdef CYD_DECK_UI
+#define LV_FONT_CUSTOM_DECLARE LV_FONT_DECLARE(deck_font_small) LV_FONT_DECLARE(deck_font_base)
+#else
 #define LV_FONT_CUSTOM_DECLARE
+#endif
 
 /*Always set a default font*/
 #define LV_FONT_DEFAULT &CYD_SCREEN_FONT

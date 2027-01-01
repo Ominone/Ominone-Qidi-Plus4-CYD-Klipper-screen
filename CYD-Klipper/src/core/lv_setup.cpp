@@ -1,3 +1,4 @@
+#include "../ui/deck/deck_ui.h"
 #include "lv_setup.h"
 #include "screen_driver.h"
 #include "../conf/global_config.h"
@@ -37,6 +38,7 @@ void lv_handler()
 typedef void (*lv_indev_drv_read_cb_t)(struct _lv_indev_drv_t * indev_drv, lv_indev_data_t * data);
 
 bool is_screen_in_sleep = false;
+static unsigned long sleep_button_at = 0; // 0 = not put to sleep with the button
 lv_timer_t *screen_sleep_timer;
 lv_coord_t point[2] = {0};
 
@@ -65,6 +67,12 @@ void lv_touch_intercept(lv_indev_drv_t *indev_driver, lv_indev_data_t *data)
     original_touch_driver(indev_driver, data);
     
     if (data->state == LV_INDEV_STATE_PR) {
+        // The finger that tapped the sleep button may still bounce
+        if (is_screen_asleep() && sleep_button_at != 0 && millis() - sleep_button_at < 700) {
+            data->state = LV_INDEV_STATE_REL;
+            return;
+        }
+
         if (is_screen_asleep()) {
             while (data->state == LV_INDEV_STATE_PR) {
                 original_touch_driver(indev_driver, data);
@@ -207,6 +215,7 @@ void screen_timer_wake()
     }
 
     is_screen_in_sleep = false;
+    sleep_button_at = 0;
     set_screen_brightness();
 
     // Reset cpu freq
@@ -225,6 +234,12 @@ void screen_timer_sleep(lv_timer_t *timer)
     setCpuFrequencyMhz(CPU_FREQ_LOW);
     LOG_F(("CPU Speed: %d MHz\n", ESP.getCpuFreqMHz()))
 #endif
+}
+
+void screen_sleep_now()
+{
+    screen_timer_sleep(NULL);
+    sleep_button_at = millis() | 1;
 }
 
 void screen_timer_setup()
@@ -255,6 +270,11 @@ void set_screen_timer_period()
 
 void set_color_scheme()
 {
+#ifdef CYD_DECK_UI
+    deck_apply_theme(lv_disp_get_default());
+    return;
+#endif
+
     PrinterConfiguration *config = &global_config.printer_config[global_config.printer_index];
     lv_disp_t *dispp = lv_disp_get_default();
     lv_color_t main_color = {0};

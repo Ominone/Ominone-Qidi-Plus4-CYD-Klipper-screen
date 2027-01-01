@@ -23,6 +23,7 @@ class KlipperPrinter : public BasePrinter
 
         virtual bool send_emergency_stop();
         virtual int get_slicer_time_estimate_s();
+        PrinterUiPanel ui_panels[6]{};
         void init_ui_panels();
 
         int parse_slicer_time_estimate(JsonDocument& in);
@@ -37,6 +38,9 @@ class KlipperPrinter : public BasePrinter
 
     public:
         float gcode_offset[3]{};
+        // 0 -> 1, or -1 if the printer doesn't have this fan
+        float aux_fan_speed = -1;
+        float chamber_fan_speed = -1;
 
         KlipperPrinter(int index) : BasePrinter(index)
         {
@@ -55,6 +59,9 @@ class KlipperPrinter : public BasePrinter
             supported_temperature_devices = PrinterTemperatureDeviceBed 
                 | PrinterTemperatureDeviceNozzle1;
 
+#ifdef CYD_DECK_UI
+            queues_commands = printer_config->printer_type == PrinterTypeKlipper;
+#endif
             init_ui_panels();
             printer_data.error_screen_features = PrinterFeatureRestart | PrinterFeatureFirmwareRestart;
         }
