@@ -17,6 +17,9 @@ Their original front page is in [README-CYD-Klipper.md](README-CYD-Klipper.md).
 - Shake&Tune tests and their graphs
 - Bed mesh in 3D, bed leveling, and help with the bed screws
 
+## Install it
+**[Download and instructions](install/README.md)**. You only need a USB cable and Chrome or Edge.
+
 ## All the pages
 Taken with a pretend printer, so the numbers and file names are examples.
 
@@ -64,7 +67,9 @@ The bed leveling, bed screws and Shake&Tune pages need matching macros on the pr
 This screen can heat and move a printer. Try every button while you stand next to it, and don't use the screen as your only
 safety check: it can lose its connection. It comes without any warranty.
 
-## Building it
+## Building it yourself
+Only needed if you want to change something.
+
 On Windows: Git, arduino-cli, the esp32 core 3.0.2, and the libraries ArduinoJson 7, PubSubClient and LovyanGFX. Then run
 `CYD-Klipper\tools\build.ps1`. The core's esp32s3 libraries have to be replaced by the `ESP32S3_120M` folder from
 [Elecrow's repository](https://github.com/Elecrow-RD/CrowPanel-Advance-7-HMI-ESP32-S3-AI-Powered-IPS-Touch-Screen-800x480),
